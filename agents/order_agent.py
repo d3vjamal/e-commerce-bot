@@ -5,6 +5,7 @@ from strands import Agent
 from strands.agent.conversation_manager import SummarizingConversationManager
 
 from agents.base import build_specialist_model
+from configs.settings import settings
 from tools.order_tools import order_tools
 from utils.common import CommonUtility
 from utils.logger import Logger
@@ -26,7 +27,7 @@ class OrderAgent:
         self.logger = Logger(__name__, logger_config)
         self.common_util = CommonUtility(logger_config)
 
-        self.model = build_specialist_model()
+        self.model = build_specialist_model(model_id=settings.orchestrator_model_id)
 
         self.conversation_manager = SummarizingConversationManager(
             summary_ratio=0.3,

@@ -81,3 +81,40 @@ def test_modify_quantity_rejects_zero_and_locked():
     assert api.calls == []
     s, api = svc(status="DELIVERED")
     assert s.modify_item_quantity("t", "7", "i1", 2).error == "order_not_changeable"
+
+
+def test_place_order_tool_is_unified_across_cart_and_order_bundles():
+    from types import SimpleNamespace
+
+    from tools.ecommerce_tools import OrderTools, cart_tools
+    from tools.order_tools import OrderAgentTools, order_tools
+
+    lc = LoggerConfig()
+    assert not hasattr(OrderAgentTools, "place_order")
+    assert "ecom_place_order" in cart_tools(lc).names()
+    assert "ecom_place_order" in order_tools(lc).names()
+    assert cart_tools(lc).names().count("ecom_place_order") == 1
+    assert order_tools(lc).names().count("ecom_place_order") == 1
+
+    # Missing token returns standardized not_authenticated envelope
+    ot = OrderTools(lc)
+    ot.orders = OrderService(lc, api=FakeApi())
+    no_auth_ctx = SimpleNamespace(
+        agent=SimpleNamespace(state=SimpleNamespace(get=lambda _: {}))
+    )
+    assert ot.place_order._tool_func({"addressId": "a1", "paymentMethod": "COD"}, no_auth_ctx)["error"] == "not_authenticated"
+
+    # Validated through OrderService (rejects missing addressId without HTTP call)
+    api = FakeApi()
+    ot.orders = OrderService(lc, api=api)
+    auth_ctx = SimpleNamespace(
+        agent=SimpleNamespace(state=SimpleNamespace(get=lambda _: {"auth_state": {"token": "t"}}))
+    )
+    bad = ot.place_order._tool_func({"paymentMethod": "COD"}, auth_ctx)
+    assert bad["success"] is False and bad["error"] == "invalid_order"
+    assert api.calls == []
+
+    ok = ot.place_order._tool_func({"addressId": "a1", "paymentMethod": "cod"}, auth_ctx)
+    assert ok["success"] is True and ok["status_code"] == 200
+    assert api.calls == [("POST", "/place-orders", {"addressId": "a1", "paymentMethod": "COD"})]
+

@@ -53,7 +53,8 @@ def test_wrong_email_counts_attempts_then_locks():
 def test_matching_email_verifies_case_insensitively():
     tools = UserAuthTools(LoggerConfig())
     c = ctx({"id": "u1", "email": "me@example.com"})
-    assert verify(tools, " ME@example.com ", c) == {"status": "verified"}
+    out = verify(tools, " ME@example.com ", c)
+    assert out["success"] is True and out["data"] == {"status": "verified"}
     assert tools._is_email_verified(c) is True
 
 
@@ -64,7 +65,7 @@ def test_update_address_merges_onto_saved_address_and_drops_locked_fields():
 
     def fake_call(tool_context, method, path, **kw):
         if method == "GET":
-            return {"data": [{"_id": "a1", "line1": "old", "city": "X", "userId": "u1"}]}
+            return {"success": True, "data": [{"_id": "a1", "line1": "old", "city": "X", "userId": "u1"}]}
         sent.update(method=method, path=path, payload=kw["payload"])
         return {"success": True}
 
@@ -74,18 +75,19 @@ def test_update_address_merges_onto_saved_address_and_drops_locked_fields():
     assert sent["payload"]["city"] == "Y"
     assert sent["payload"]["line1"] == "old"
     assert sent["payload"]["_id"] == "a1"
-    assert addr.update_address._tool_func("a1", {"_id": "z"}, c)["error"] == "no_updates"
+    no_upd = addr.update_address._tool_func("a1", {"_id": "z"}, c)
+    assert no_upd["success"] is False and no_upd["error"] == "no_updates"
 
 
 def test_add_address_validates_and_injects_user_id():
     addr = AddressTools(LoggerConfig())
     c = ctx({"id": "u1", "email": "me@example.com"})
     bad = addr.add_address._tool_func({"name": "A", "phone": "123", "pincode": "12"}, c)
-    assert bad["error"] == "invalid_address"
-    assert set(bad["fields"]) == {"phone", "pincode", "addressLine1", "city"}
+    assert bad["success"] is False and bad["error"] == "invalid_address"
+    assert set(bad["data"]["fields"]) == {"phone", "pincode", "addressLine1", "city"}
 
     sent = {}
-    addr._call = lambda tc, m, p, **kw: sent.update(method=m, payload=kw["payload"]) or {}
+    addr._call = lambda tc, m, p, **kw: sent.update(method=m, payload=kw["payload"]) or {"success": True}
     addr.add_address._tool_func(
         {"name": "A", "phone": "+91 98765 43210", "pincode": 560001,
          "addressLine1": "1 MG Rd", "city": "Bengaluru"}, c)
@@ -99,13 +101,17 @@ def test_add_address_validates_and_injects_user_id():
 def test_401_from_backend_becomes_token_expired():
     from types import SimpleNamespace as NS
 
+    import requests
+
     addr = AddressTools(LoggerConfig())
     c = ctx({"id": "u1"})
 
     def boom(*a, **k):
-        err = Exception("401")
-        err.response = NS(status_code=401)
-        raise err
+        resp = requests.Response()
+        resp.status_code = 401
+        resp.reason = "Unauthorized"
+        raise requests.HTTPError("401", response=resp)
 
     addr.api = NS(request=boom)
-    assert addr.get_addresses._tool_func(c)["error"] == "token_expired"
+    out = addr.get_addresses._tool_func(c)
+    assert out["success"] is False and out["error"] == "token_expired"

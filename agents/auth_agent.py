@@ -12,7 +12,7 @@ Two paths:
 
 from agents.base import SpecialistAgent
 from configs.settings import settings
-from tools.ecommerce_tools import auth_tools
+from tools.bundles import auth_tools
 
 
 class AuthAgent(SpecialistAgent):

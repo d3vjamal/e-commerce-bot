@@ -5,7 +5,8 @@ from strands import Agent
 from strands.agent.conversation_manager import SummarizingConversationManager
 
 from agents.base import build_specialist_model
-from tools.ecommerce_tools import account_tools
+from configs.settings import settings
+from tools.bundles import account_tools
 from utils.common import CommonUtility
 from utils.logger import Logger
 from utils.wrapper import handle_errors, handle_errors_silent
@@ -26,7 +27,7 @@ class AccountAgent:
         self.logger = Logger(__name__, logger_config)
         self.common_util = CommonUtility(logger_config)
 
-        self.model = build_specialist_model()
+        self.model = build_specialist_model(model_id=settings.orchestrator_model_id)
 
         self.conversation_manager = SummarizingConversationManager(
             summary_ratio=0.3,

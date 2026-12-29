@@ -21,7 +21,7 @@ from strands import tool
 
 from configs.settings import settings
 from services.knowledge_base_service import KnowledgeBaseService
-from tools.ecommerce_tools import ToolBundle
+from tools.base import ToolBundle
 from utils.common import CommonUtility
 from utils.logger import Logger
 
