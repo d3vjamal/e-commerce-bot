@@ -39,8 +39,9 @@ class Settings:
         self.guardrail_id = os.getenv("GUARDRAIL_ID")
         self.guardrail_version = os.getenv("GUARDRAIL_VERSION")
 
-        # Knowledge base (FAQ, terms & conditions) queried for support answers
-        self.knowledge_base_id = os.getenv("KNOWLEDGE_BASE_ID", "WAGW4RXPZ7")
+        # Knowledge base (FAQ, terms & conditions) queried for support answers.
+        # Unset disables KB retrieval gracefully (falls back to policy pages / faq.md).
+        self.knowledge_base_id = os.getenv("KNOWLEDGE_BASE_ID") or None
         self.knowledge_base_top_k = int(os.getenv("KNOWLEDGE_BASE_TOP_K", "5"))
 
         # Website policy pages read live by the SupportAgent, as

@@ -12,10 +12,10 @@ from typing import Any, List
 
 from strands import Agent, ToolContext, tool
 from strands.agent.conversation_manager import SummarizingConversationManager
-from strands.models import BedrockModel, CacheConfig
 
 from agents.account_agent import AccountAgent
 from agents.auth_agent import AuthAgent
+from agents.base import build_specialist_model
 from agents.browse_agent import BrowseAgent
 from agents.cart_agent import CartAgent
 from agents.order_agent import OrderAgent
@@ -60,19 +60,13 @@ class OrchestratorAgent:
         self.logger = Logger(__name__, logger_config)
         self.common_util = CommonUtility(logger_config)
         self.session_id = session_id
+        self._direct_reply: str | None = None
 
-        cache_kwargs: dict[str, Any] = {}
-        if "anthropic" in settings.orchestrator_model_id:
-            cache_kwargs = {
-                "cache_tools": "default",
-                "cache_config": CacheConfig(strategy="auto"),
-            }
-
-        self.model = BedrockModel(
-            model_id=settings.orchestrator_model_id,
-            region_name=settings.region,
+        # Use the faster/smaller SPECIALIST_MODEL_ID for routing + IntentRouter.
+        # Falls back to ORCHESTRATOR_MODEL_ID when SPECIALIST_MODEL_ID is unset.
+        self.model = build_specialist_model(
+            model_id=settings.specialist_model_id,
             temperature=0.0,
-            **cache_kwargs,
             guardrail_id=settings.guardrail_id,
             guardrail_version=settings.guardrail_version,
         )
@@ -150,12 +144,21 @@ class OrchestratorAgent:
                 self.agent.state.set("data", data)
                 self.logger.info("Host token adopted/refreshed")
 
+            self._direct_reply = None
             result = self.agent(user_input)
             data = self.agent.state.get("data") or {}
             self.logger.info(
                 f"Orchestrator END | active_agent={data.get('active_agent')} "
-                f"| intent={data.get('intent')} | turn={data.get('turn_count')}"
+                f"| intent={data.get('intent')} | turn={data.get('turn_count')} "
+                f"| direct_reply={self._direct_reply is not None}"
             )
+            if self._direct_reply is not None:
+                reply = self._direct_reply
+                self._direct_reply = None
+                self.agent.messages.append(
+                    {"role": "assistant", "content": [{"text": reply}]}
+                )
+                return reply, data
             return self.common_util.extract_text(result, self.agent.messages), data
         except Exception as exc:  # noqa: BLE001
             self.logger.exception(f"[Orchestrator] run failure: {exc}")
@@ -306,12 +309,33 @@ class OrchestratorAgent:
         if status in ("COMPLETE", "FAILED"):
             summary = new_data.get("task_summary") or text
             order_id = new_data.get("order_id")
+            direct = (
+                summary
+                if (not order_id or str(order_id) in summary)
+                else f"{summary} (Order ID: {order_id})"
+            )
+            self._set_direct_reply(tool_context, direct, new_data)
             self._reset_flow_state(state)
             return json.dumps(
                 {"status": status, "message": summary, "order_id": order_id}
             )
 
+        self._set_direct_reply(tool_context, text, new_data)
         return json.dumps({"status": "IN_PROGRESS", "response": text})
+
+    def _set_direct_reply(
+        self, tool_context: ToolContext, text: str, data: dict
+    ) -> None:
+        """Bypass the orchestrator's paraphrase turn for single-intent replies."""
+        pending = data.get("pending_intents") or []
+        if len(pending) > 1 or not text:
+            return
+        self._direct_reply = text
+        inv = getattr(tool_context, "invocation_state", None)
+        if isinstance(inv, dict):
+            req_state = inv.get("request_state")
+            if isinstance(req_state, dict):
+                req_state["stop_event_loop"] = True
 
     @tool(context=True, name="BrowseCatalogue")
     def handle_browse(self, user_input: str, tool_context: ToolContext) -> str:
@@ -369,10 +393,11 @@ class OrchestratorAgent:
         """Answer FAQ, store-policy and terms & conditions questions (returns,
         delivery, payments, privacy, terms). Reads the website policy pages and
         knowledge base. Returns a sourced answer — relay it, do not add policy."""
-        _ = tool_context
         try:
             response, _state = self.support_agent.run(user_input, {"data": {}})
             text = self.support_agent.reply_text(response)
+            data = tool_context.agent.state.get("data") or {}
+            self._set_direct_reply(tool_context, text, data)
             return json.dumps({"status": "OK", "response": text})
         finally:
             # one-shot Q&A: don't let stale answers leak into the next question
@@ -382,17 +407,14 @@ class OrchestratorAgent:
     def handle_fallback(self, user_input: str, tool_context: ToolContext) -> str:
         """Out-of-scope, unsupported-language, or unrecognised requests."""
         self.logger.info(f"[Fallback] invoked | q={user_input[:80]!r}")
-        _ = tool_context
-        return json.dumps(
-            {
-                "status": "OK",
-                "message": (
-                    f"I can help with shopping on {settings.brand_name} — finding "
-                    "products, your cart, checkout, orders, and your account. "
-                    "Could you rephrase your request?"
-                ),
-            }
+        message = (
+            f"I can help with shopping on {settings.brand_name} — finding "
+            "products, your cart, checkout, orders, and your account. "
+            "Could you rephrase your request?"
         )
+        data = tool_context.agent.state.get("data") or {}
+        self._set_direct_reply(tool_context, message, data)
+        return json.dumps({"status": "OK", "message": message})
 
     # ─────────────────────────────────────────────────────────────────────
     # State reset

@@ -6,14 +6,11 @@ from typing import Any, Dict, Optional
 from strands import ToolContext, tool
 
 from services.order_service import CUSTOMER_EDITABLE_FIELDS, OrderService
-from tools.ecommerce_tools import (
-    AddressTools,
-    FlowControlTools,
-    ProductTools,
-    ToolBundle,
-    _EcomToolBase,
-    _pick,
-)
+from tools.address import AddressTools
+from tools.base import ToolBundle, _EcomToolBase, _pick
+from tools.catalog import ProductTools
+from tools.flow import FlowControlTools
+from tools.orders import OrderTools
 from utils.response import ResponseBuilder
 
 _NOT_AUTH = {
@@ -53,17 +50,6 @@ class OrderAgentTools(_EcomToolBase):
             order_id: Target order id.
         """
         return self._run(tool_context, self.orders.get_order, order_id)
-
-    @tool(context=True, name="ecom_place_order")
-    def place_order(self, order: Dict[str, Any], tool_context: ToolContext) -> Any:
-        """Place a new order from the user's cart. Call only after the user
-        confirmed address, payment method and total.
-
-        Args:
-            order: {"addressId": "...", "paymentMethod": "COD"|"ONLINE",
-                "couponCode": "...?"}.
-        """
-        return self._run(tool_context, self.orders.place_order, order)
 
     @tool(context=True, name="ecom_modify_order_item_quantity")
     def modify_order_item_quantity(
@@ -115,15 +101,16 @@ class OrderAgentTools(_EcomToolBase):
 
 def order_tools(logger_config) -> ToolBundle:
     ot = OrderAgentTools(logger_config)
+    order = OrderTools(logger_config)
     prod = ProductTools(logger_config)
     addr = AddressTools(logger_config)
     flow = FlowControlTools(logger_config)
     return ToolBundle(
-        [ot, prod, addr, flow],
+        [ot, order, prod, addr, flow],
         [
             ot.get_my_orders,
             ot.get_order_details,
-            ot.place_order,
+            *_pick(order, "place_order"),
             ot.modify_order_item_quantity,
             ot.modify_order_by_customer,
             ot.cancel_order_by_customer,

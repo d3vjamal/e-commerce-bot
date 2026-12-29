@@ -7,7 +7,7 @@ import requests
 from configs.settings import settings
 from utils.logger import Logger
 from utils.performance_timer import PerformanceTimer
-from utils.retry import retry_api_call
+from utils.retry import retry_api_call, should_retry_request
 from utils.wrapper import handle_errors
 
 
@@ -18,7 +18,9 @@ class EcommerceService:
     - Supports every verb the API uses: GET / POST / PUT / PATCH / DELETE.
     - Builds requests against ``settings.ecommerce_api_base_url``.
     - Injects the caller's bearer token for authenticated routes.
-    - Retries connection errors and 5xx responses (see ``retry_api_call``).
+    - Retries connection errors, timeouts, and 5xx responses for safe/idempotent
+      methods or requests carrying an ``Idempotency-Key`` header
+      (see ``utils.retry``).
     - Returns the decoded JSON body, or a small dict describing the status
       when the response has no JSON payload.
     """
@@ -34,8 +36,7 @@ class EcommerceService:
     # Internal helpers
     # ─────────────────────────────────────────────────────────────────────
 
-    @retry_api_call
-    def _send(
+    def _send_once(
         self,
         method: str,
         url: str,
@@ -54,6 +55,18 @@ class EcommerceService:
         )
         response.raise_for_status()
         return response
+
+    @retry_api_call
+    def _send_with_retry(
+        self,
+        method: str,
+        url: str,
+        headers: Dict[str, str],
+        params: Optional[Dict[str, Any]],
+        payload: Optional[Dict[str, Any]],
+        timeout: int,
+    ) -> requests.Response:
+        return self._send_once(method, url, headers, params, payload, timeout)
 
     def _build_headers(
         self, token: Optional[str], extra: Optional[Dict[str, str]]
@@ -109,7 +122,12 @@ class EcommerceService:
             )
             self.logger.debug(f"payload={json.dumps(payload, default=str)}")
 
-            response = self._send(
+            sender = (
+                self._send_with_retry
+                if should_retry_request(method, request_headers)
+                else self._send_once
+            )
+            response = sender(
                 method, url, request_headers, params, payload, request_timeout
             )
 

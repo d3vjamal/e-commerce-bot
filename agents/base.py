@@ -13,13 +13,19 @@ from strands.agent.conversation_manager import SummarizingConversationManager
 from strands.models import BedrockModel, CacheConfig
 
 from configs.settings import settings
-from tools.ecommerce_tools import ToolBundle
+from tools.base import ToolBundle
 from utils.common import CommonUtility
 from utils.logger import Logger
 
 
-def build_specialist_model(model_id: Optional[str] = None, temperature: float = 0.0):
-    """Bedrock model for a specialist. Anthropic prompt caching is only enabled
+def build_specialist_model(
+    model_id: Optional[str] = None,
+    temperature: float = 0.0,
+    *,
+    guardrail_id: Optional[str] = None,
+    guardrail_version: Optional[str] = None,
+):
+    """Bedrock model for an agent. Anthropic prompt caching is only enabled
     for Anthropic model ids (other models, e.g. Nova, reject it)."""
     resolved_model_id = model_id or settings.specialist_model_id
     cache_kwargs: dict[str, Any] = {}
@@ -28,11 +34,17 @@ def build_specialist_model(model_id: Optional[str] = None, temperature: float = 
             "cache_tools": "default",
             "cache_config": CacheConfig(strategy="anthropic"),
         }
+    guardrail_kwargs: dict[str, Any] = {}
+    if guardrail_id:
+        guardrail_kwargs["guardrail_id"] = guardrail_id
+    if guardrail_version:
+        guardrail_kwargs["guardrail_version"] = guardrail_version
     return BedrockModel(
         model_id=resolved_model_id,
         region_name=settings.region,
         temperature=temperature,
         **cache_kwargs,
+        **guardrail_kwargs,
     )
 
 

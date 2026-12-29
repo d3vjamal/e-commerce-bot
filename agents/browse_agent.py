@@ -7,7 +7,7 @@ viewed product in ``browse_state.focused_product_id`` so a following
 """
 
 from agents.base import SpecialistAgent
-from tools.ecommerce_tools import browse_tools
+from tools.bundles import browse_tools
 
 
 class BrowseAgent(SpecialistAgent):
